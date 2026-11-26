@@ -57,7 +57,7 @@
           ],
           "options": [
             {
-              "name": "Арбалет",
+              "name": "Послушник с арбалетом",
               "takeWeapon": "w0",
               "perModels": 5,
               "max": 10,
