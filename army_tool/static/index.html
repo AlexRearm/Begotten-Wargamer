@@ -48,6 +48,8 @@
   .weapick{display:flex;flex-wrap:wrap;gap:8px}
   .weapick label{display:flex;align-items:center;gap:4px;margin:0;color:var(--txt);font-size:12.5px}
   .weapick input{width:auto}
+  .warn{background:#3a2a10;border:1px solid #8a6a1f;border-radius:8px;padding:10px 14px;margin:0 0 16px;font-size:12.5px;white-space:pre-wrap}
+  .warn b{color:var(--acc)}
 </style>
 </head>
 <body>
@@ -115,6 +117,52 @@ async function saveFaction(f){
   return r;
 }
 
+// ---------- ВАЛИДАЦИЯ ----------
+// Возвращает список предупреждений по юниту (и дубли имён по фракции).
+// Ничего не блокирует — только подсвечивает потенциальные проблемы.
+function validateUnit(F,U){
+  const w=[];
+  const unames={};
+  F.units.forEach(u=>{const n=(u.name||"").trim();unames[n]=(unames[n]||0)+1;});
+  Object.entries(unames).forEach(([n,c])=>{if(n&&c>1)w.push(`Дубль названия юнита во фракции: «${n}».`);});
+  if(!U.models.length)w.push("В отряде нет ни одной модели.");
+  const leaders=U.models.filter(m=>m.leader);
+  if(U.models.length&&leaders.length===0)w.push("Нет сержанта/лидера — в отряде он обязателен (ровно 1).");
+  if(leaders.length>1)w.push(`Лидеров ${leaders.length} — в отряде может быть только 1 сержант.`);
+  const mnames={};
+  U.models.forEach(m=>{
+    if(!(m.name||"").trim())w.push("Есть модель без названия.");
+    mnames[m.name]=(mnames[m.name]||0)+1;
+    if(+m.min>+m.max)w.push(`«${m.name}»: мин больше макс (${m.min}>${m.max}).`);
+    if(m.leader&&(+m.min!==1||+m.max!==1))w.push(`Лидер «${m.name}» должен быть ровно 1 в отряде (мин=1, макс=1).`);
+  });
+  Object.entries(mnames).forEach(([n,c])=>{if(n&&c>1)w.push(`Дубль названия модели: «${n}».`);});
+  const wids={},wnames={};
+  U.weapons.forEach(x=>{
+    if(!x.id||!x.id.trim())w.push(`Оружие «${x.name}» без id.`);
+    if(wids[x.id])w.push(`Дубль id оружия: «${x.id}».`);
+    wids[x.id]=1;
+    if(wnames[x.name])w.push(`Дубль названия оружия: «${x.name}».`);
+    wnames[x.name]=1;
+  });
+  (U._flat||[]).forEach(r=>{
+    const m=U.models[r.mi],wp=U.weapons.find(x=>x.id===r.weapon);
+    if(!r.weapon)w.push(`Опция «${r.name||"?"}»: не выбрано оружие.`);
+    if(r.group)return;
+    if(wp&&r.name.trim()===wp.name.trim())
+      w.push(`Опция «${r.name}» названа как оружие — в ростере будет «3x ${wp.name}» вместо модели. Лучше: «${m?m.name:"Модель"} с ${wp.name.toLowerCase()}».`);
+    if(r.perN>0&&(!r.max||r.max<1))
+      w.push(`Опция «${r.name}»: задан «1 на ${r.perN}», но макс=0 — опция никогда не появится в ростере.`);
+    if(r.perN<=0&&(!r.max||r.max<1))
+      w.push(`Опция «${r.name}»: ни «1 на N», ни «Макс» не заданы — опция недоступна.`);
+    if(wp&&m&&(m.weapons||[]).includes(wp.id))
+      w.push(`Опция «${r.name}»: «${wp.name}» уже штатное оружие модели «${m.name}» — опция бессмысленна.`);
+    if(!r.name.trim()&&wp&&m)
+      w.push(`Опция без названия (оружие «${wp.name}») — в ростере будет непонятная строка.`);
+  });
+  return w;
+}
+
 // ---------- РЕДАКТОР ----------
 function renderEditor(){
   const ed=$("#editor");
@@ -148,7 +196,8 @@ function renderEditor(){
   </fieldset>
 
   <fieldset><legend>Опции снаряжения</legend>
-    <div class="sub" style="margin:2px 0 6px">«1 на каждые N моделей» — заполни колонку N. «Группа» — строки с одинаковой группой образуют выбор 1 из N (например, оружие сержанта); без группы — просто лимит «Макс».</div>
+    <div class="sub" style="margin:2px 0 6px">«1 на каждые N моделей» — колонка N (пример: арбалет 1 на 5 послушников). «Группа» — строки с одинаковой группой образуют выбор 1 из N (например, оружие сержанта); без группы — просто лимит «Макс».<br>
+    <b>Название опции</b> — это строка, которую игрок увидит в ростере и в игре: пиши модель, а не оружие — «Послушник с арбалетом», а не «Арбалет». При выборе оружия название подставляется автоматически, его можно поправить вручную. Любое оружие из списка выше подходит: джезайлы, тяжёлое оружие ближнего боя и т.д.</div>
     <table id="t_opts"><tr><th>Модель</th><th>Название опции</th><th>Группа</th><th>Оружие</th><th class="mini">1 на N</th><th class="mini">Макс</th><th class="mini">Очки</th><th></th></tr></table>
     <button id="addopt" style="margin-top:8px">＋ опция</button>
   </fieldset>
@@ -222,6 +271,36 @@ function renderEditor(){
       <td><input data-ai="${i}" data-k="text" value="${esc(a.text)}"></td>
       <td><button class="delrow" data-delab="${i}">✕</button></td>`;
     ta.appendChild(tr);
+  });
+
+  // ---- ВАЛИДАЦИЯ: предупреждения прямо в редакторе (не блокируют) ----
+  const warns=validateUnit(F,U);
+  if(warns.length){
+    const div=document.createElement("div");
+    div.className="warn";
+    div.innerHTML=`<b>⚠ Проверка юнита (${warns.length}):</b>\n`+warns.map(esc).join("\n");
+    ed.insertBefore(div, ed.children[3]||null);
+  }
+
+  // Автоназвание опции: «<Модель> с <оружием>» при выборе оружия,
+  // пока пользователь не вписал своё (своё не трогаем)
+  ed.querySelectorAll('select[data-oi][data-k="weapon"]').forEach(selW=>{
+    const i=+selW.dataset.oi;
+    const nameInp=ed.querySelector(`input[data-oi="${i}"][data-k="name"]`);
+    if(nameInp)nameInp.addEventListener("input",()=>{nameInp.dataset.auto="";});
+    selW.addEventListener("change",()=>{
+      const r=U._flat[i];
+      const w=U.weapons.find(x=>x.id===selW.value);
+      const m=U.models[r.mi];
+      if(!w||!m||!nameInp||nameInp.disabled)return;
+      const isAuto=nameInp.dataset.auto==="1"||!nameInp.value.trim()||nameInp.value==="Новая опция";
+      if(isAuto){
+        nameInp.value=`${m.name} с ${w.name.toLowerCase()}`;
+        nameInp.dataset.auto="1";
+        r.name=nameInp.value;
+        mark();
+      }
+    });
   });
 
   const rebind=()=>{collect();renderEditor();mark();};
